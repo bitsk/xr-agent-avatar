@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Companion placement at the presentation boundary. Agent messages select a
+//! state and a semantic target. Only the compositor supplies spatial geometry.
+use hyperspace_scene::spatial::{Frame, add, dot, scale, sub};
+use serde::Deserialize;
+
+pub mod mesh;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Skin {
+    #[default]
+    OpticalCrystalCore,
+    OrigamiSkyBird,
+    PorcelainSpirit,
+    LightOnly,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkinRequest {
+    pub skin: Skin,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Presence {
+    #[default]
+    Docked,
+    Deictic {
+        surface_id: String,
+        window_server_generation: String,
+    },
+    Working {
+        progress_percent: Progress,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "u8")]
+pub struct Progress(u8);
+
+impl TryFrom<u8> for Progress {
+    type Error = &'static str;
+
+    fn try_from(percent: u8) -> Result<Self, Self::Error> {
+        if percent > 100 {
+            return Err("companion progress must be between 0 and 100");
+        }
+        Ok(Self(percent))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Crystal,
+    Bird,
+    Porcelain,
+    Dot,
+    Capsule,
+    Halo,
+}
+
+impl Model {
+    pub const ALL: [Self; 6] = [
+        Self::Crystal,
+        Self::Bird,
+        Self::Porcelain,
+        Self::Dot,
+        Self::Capsule,
+        Self::Halo,
+    ];
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Eye {
+    pub position: [f32; 3],
+    pub orientation: [f32; 4],
+    /// Radians, in OpenXR order: left, right, up, down.
+    pub fov: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Presentation {
+    pub model: Model,
+    pub position: [f32; 3],
+    pub radius_m: f32,
+    /// A world-facing orientation for the body and a view-facing halo.
+    pub yaw_rad: f32,
+    pub halo_progress: Option<f32>,
+    pub deictic: bool,
+}
+
+const SAFE_DISTANCE: f32 = 0.60;
+const WINDOW_GAP_RAD: f32 = 3.0 * std::f32::consts::PI / 180.0;
+const BODY_RADIUS: f32 = 0.070;
+const RETRACT_FOV: f32 = 50.0;
+
+pub fn present(
+    skin: Skin,
+    presence: &Presence,
+    eyes: [Eye; 2],
+    dock: Frame,
+    focus: Option<Frame>,
+    target: Option<Frame>,
+    fullscreen_media: bool,
+) -> Option<Presentation> {
+    let fov_deg = eyes
+        .iter()
+        .map(|eye| (eye.fov[1] - eye.fov[0]).to_degrees())
+        .fold(f32::INFINITY, f32::min);
+    let compact = fullscreen_media || fov_deg < RETRACT_FOV;
+    let model = match (skin, presence, compact) {
+        (Skin::LightOnly, _, _) | (_, Presence::Docked, true) => Model::Dot,
+        (_, _, true) => Model::Capsule,
+        (Skin::OpticalCrystalCore, _, _) => Model::Crystal,
+        (Skin::OrigamiSkyBird, _, _) => Model::Bird,
+        (Skin::PorcelainSpirit, _, _) => Model::Porcelain,
+    };
+    let deictic = matches!(presence, Presence::Deictic { .. }) && target.is_some();
+    let halo_progress = match presence {
+        Presence::Working { progress_percent } if !compact && skin != Skin::LightOnly => {
+            Some(f32::from(progress_percent.0) / 100.0)
+        }
+        _ => None,
+    };
+    let body_radius = match model {
+        Model::Dot => 0.014,
+        Model::Capsule => 0.030,
+        _ => BODY_RADIUS,
+    };
+    let clearance = if halo_progress.is_some() {
+        body_radius * 1.28
+    } else {
+        body_radius
+    };
+    let dock_edge = |side: f32| {
+        let edge = dock.point([dock.logical[0] * (0.5 + side * 0.5), 0.0], 0.0);
+        add(
+            edge,
+            add(
+                scale(dock.right, side * clearance * 2.2),
+                scale(dock.down, -clearance),
+            ),
+        )
+    };
+    let dock_center = dock.point([dock.logical[0] * 0.5, dock.logical[1]], clearance);
+    let toward = |frame: Frame, side: f32| {
+        let edge = frame.point([frame.logical[0] * (0.5 + side * 0.5), 0.0], 0.0);
+        let distance = norm(sub(edge, eyes[0].position));
+        let lateral = distance * WINDOW_GAP_RAD.tan() + clearance * 1.4;
+        add(
+            edge,
+            add(
+                scale(frame.right, side * lateral),
+                scale(frame.down, -clearance * 1.6),
+            ),
+        )
+    };
+    let perched = (deictic && !compact && skin != Skin::LightOnly)
+        .then_some(target)
+        .flatten();
+    let eye_centroid = scale(add(eyes[0].position, eyes[1].position), 0.5);
+    let [left, right, _, down] = eyes[0].fov;
+    let hud_edge = |yaw: f32| {
+        let direction = [yaw.tan() * 0.72, down.tan() * 0.72, -1.0];
+        add(eye_centroid, rotate(eyes[0].orientation, direction))
+    };
+    let dock_up = scale(dock.down, -1.0);
+    let peripheral = [
+        dock_edge(1.0),
+        dock_edge(-1.0),
+        add(dock_edge(1.0), scale(dock_up, clearance * 3.0)),
+        add(dock_edge(-1.0), scale(dock_up, clearance * 3.0)),
+    ];
+    let candidates = if model == Model::Dot {
+        [
+            Some(dock_center),
+            compact.then(|| hud_edge(right)),
+            compact.then(|| hud_edge(left)),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+    } else {
+        [
+            perched.map(|frame| toward(frame, 1.0)),
+            perched.map(|frame| toward(frame, -1.0)),
+            Some(peripheral[0]),
+            Some(peripheral[1]),
+            Some(peripheral[2]),
+            Some(peripheral[3]),
+            compact.then_some(dock_center),
+            compact.then(|| hud_edge(right)),
+            compact.then(|| hud_edge(left)),
+        ]
+    };
+    let position = candidates.into_iter().flatten().find(|&centre| {
+        eyes.iter().all(|eye| {
+            in_view(*eye, centre, clearance)
+                && !focus.is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
+                && !perched.is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
+        })
+    })?;
+    let to_eye = sub(eye_centroid, position);
+    Some(Presentation {
+        model,
+        position,
+        radius_m: body_radius,
+        yaw_rad: to_eye[0].atan2(to_eye[2]),
+        halo_progress,
+        deictic,
+    })
+}
+
+fn norm(vector: [f32; 3]) -> f32 {
+    dot(vector, vector).sqrt()
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    hyperspace_scene::spatial::cross(a, b)
+}
+
+fn in_view(eye: Eye, centre: [f32; 3], radius: f32) -> bool {
+    let delta = sub(centre, eye.position);
+    if norm(delta) - radius < SAFE_DISTANCE {
+        return false;
+    }
+    let [x, y, z, w] = eye.orientation;
+    let [x, y, z] = rotate([-x, -y, -z, w], delta);
+    let [left, right, up, down] = eye.fov;
+    let side = |axis: f32, angle: f32| axis * angle.cos() - z * angle.sin();
+    side(x, -left) >= radius
+        && side(-x, right) >= radius
+        && side(-y, up) >= radius
+        && side(y, -down) >= radius
+}
+
+fn rotate([x, y, z, w]: [f32; 4], vector: [f32; 3]) -> [f32; 3] {
+    let axis = [x, y, z];
+    add(
+        vector,
+        scale(cross(axis, add(cross(axis, vector), scale(vector, w))), 2.0),
+    )
+}
+
+fn overlaps(eye: Eye, frame: Frame, centre: [f32; 3], radius: f32) -> bool {
+    // Separate conservative angular bounds for small patches preserve
+    // usable space near the upper corners of large or curved windows.
+    let direction = sub(centre, eye.position);
+    let distance = norm(direction);
+    let look = scale(direction, distance.recip());
+    let object_angle = (radius / distance).asin() + WINDOW_GAP_RAD;
+    let patch_radius = (frame.size[0] / 8.0).hypot(frame.size[1] / 6.0);
+    (0..12).any(|patch| {
+        let point = frame.point(
+            [
+                frame.logical[0] * ((patch % 4) as f32 + 0.5) / 4.0,
+                frame.logical[1] * ((patch / 4) as f32 + 0.5) / 3.0,
+            ],
+            0.0,
+        );
+        let delta = sub(point, eye.position);
+        let window_distance = norm(delta);
+        window_distance <= patch_radius
+            || dot(look, delta)
+                >= window_distance * ((patch_radius / window_distance).asin() + object_angle).cos()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eyes(fov: f32) -> [Eye; 2] {
+        let limit = fov.to_radians() / 2.0;
+        [-0.032, 0.032].map(|x| Eye {
+            position: [x, 1.6, 0.0],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            fov: [-limit, limit, limit, -limit],
+        })
+    }
+
+    #[test]
+    fn retraction_uses_runtime_fov_and_cinema_without_changing_skin() {
+        let dock = Frame::new([0.0, 1.15, -1.72], [0.65, 0.13], [650., 130.], [0.; 3]);
+        let active = Presence::Working {
+            progress_percent: Progress::try_from(57).unwrap(),
+        };
+        let view = |fov, cinema| {
+            present(
+                Skin::PorcelainSpirit,
+                &active,
+                eyes(fov),
+                dock,
+                None,
+                None,
+                cinema,
+            )
+            .unwrap()
+        };
+        assert_eq!(view(90., false).model, Model::Porcelain);
+        assert_eq!(view(90., false).halo_progress, Some(0.57));
+        assert_eq!(view(49.9, false).model, Model::Capsule);
+        assert_eq!(view(90., true).model, Model::Capsule);
+        assert_eq!(view(90., true).halo_progress, None);
+    }
+
+    #[test]
+    fn bilateral_avoidance_rejects_overlap_and_distance_violation() {
+        let dock = Frame::new([0.0, 1.08, -1.72], [0.85, 0.13], [850., 130.], [0.; 3]);
+        let mut focus = Frame::new([0.0, 1.45, -1.43], [1.12, 0.72], [1120., 720.], [0.; 3]);
+        focus.curve = 2.0;
+        let target = Presence::Deictic {
+            surface_id: "8".into(),
+            window_server_generation: "2".into(),
+        };
+        let views = eyes(90.);
+        let candidate = present(
+            Skin::OrigamiSkyBird,
+            &target,
+            views,
+            dock,
+            Some(focus),
+            Some(focus),
+            false,
+        )
+        .unwrap();
+        assert!(candidate.deictic);
+        for eye in views {
+            assert!(in_view(eye, candidate.position, BODY_RADIUS));
+            assert!(!overlaps(eye, focus, candidate.position, BODY_RADIUS));
+            assert!(!in_view(eye, [0.0, 1.6, -0.65], BODY_RADIUS));
+            assert!(overlaps(eye, focus, [0.0, 1.45, -1.2], BODY_RADIUS));
+        }
+    }
+}

@@ -2,10 +2,6 @@
 
 Pluggable 3D Spatial Agent Companion module for openKylin XR 1.0 (Project Lumen / 知微 · Cortex).
 
-## Supported Presence Modes
+The OpenXR desktop in Vultra draws the built-in **optical crystal core**, **origami sky bird**, and **porcelain spirit** with static meshes and the active environment's tint. The **light only** skin displays a taskbar indicator and a Fresnel highlight on the referred window. The compositor fits each placement to both eye views and keeps a three-degree gap around the focused window. A focused fullscreen surface or horizontal FOV below 50° retracts the companion.
 
-1. `optical_crystal_core` (**default**): low-poly / analytic frosted-crystal prism orb synchronized with the active Aether theme; gracefully degrades to an additive wireframe spirit on narrow-FOV AR glasses.
-2. `origami_sky_bird` / `porcelain_spirit` (**optional 3D desktop pet skins**): restrained ceramic & frosted optical-glass miniature companions (or custom glTF skins) that perch near the taskbar or real desk corner, glide beside referenced windows on deictic queries, and project a subtle progress halo during `dsh-goal` background work.
-3. `light_only` (**zero-avatar focus mode**): disables 3D companion rendering and retains only the taskbar status dot and window Fresnel border shimmer.
-
-See `../openkylin-xr-1.0-lumen/docs/spatial-aesthetics-lumen.md` and `schemas/xr-agent-avatar.v1.schema.json`.
+The desktop owns the `companion.v1` capability. Shell chrome selects a skin with `CompanionSkin` and a `skin` field. A cognitive agent publishes `CompanionPresence` with state `docked`, `deictic` or `working`. Deictic requests carry a real surface ID and window-server generation. Working requests carry an integer progress percentage. Closing the cognitive connection returns the companion to its dock. See the [request schema](schemas/xr-agent-avatar.v1.schema.json).
