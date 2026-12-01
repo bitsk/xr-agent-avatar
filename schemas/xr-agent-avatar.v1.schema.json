@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openkylin-xr.org/schemas/xr-agent-avatar.v1.schema.json",
+  "title": "openKylin XR 1.0 Pluggable 3D Spatial Agent Companion Manifest",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "mode",
+    "material_language",
+    "retraction_policy"
+  ],
+  "properties": {
+    "schema": {
+      "const": "org.openkylin.xr.agent-avatar.v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "mode": {
+      "enum": [
+        "optical_crystal_core",
+        "origami_sky_bird",
+        "porcelain_spirit",
+        "custom_gltf",
+        "light_only"
+      ]
+    },
+    "material_language": {
+      "type": "object",
+      "required": [
+        "sync_aether_theme",
+        "forbid_neon_bloom",
+        "max_triangle_count"
+      ],
+      "properties": {
+        "sync_aether_theme": {
+          "type": "boolean"
+        },
+        "forbid_neon_bloom": {
+          "const": true
+        },
+        "max_triangle_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12000
+        }
+      }
+    },
+    "retraction_policy": {
+      "type": "object",
+      "required": [
+        "auto_hide_fullscreen_media",
+        "narrow_fov_deg_threshold",
+        "never_occlude_focused_window"
+      ],
+      "properties": {
+        "auto_hide_fullscreen_media": {
+          "const": true
+        },
+        "narrow_fov_deg_threshold": {
+          "type": "number",
+          "minimum": 40.0,
+          "maximum": 60.0
+        },
+        "never_occlude_focused_window": {
+          "const": true
+        }
+      }
+    },
+    "asset": {
+      "type": "object",
+      "properties": {
+        "gltf_relpath": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}
