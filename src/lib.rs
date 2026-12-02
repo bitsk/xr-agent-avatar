@@ -153,9 +153,9 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
         .filter(|_| !compact && model != Model::Dot)
         .map(|(frame, _)| frame);
     let eye_centroid = scale(add(eyes[0].position, eyes[1].position), 0.5);
-    let [left, right, _, down] = eyes[0].fov;
-    let hud_edge = |yaw: f32| {
-        let direction = [yaw.tan() * 0.72, down.tan() * 0.72, -1.0];
+    let [left, right, up, down] = eyes[0].fov;
+    let hud_edge = |yaw: f32, vertical: f32| {
+        let direction = [yaw.tan() * 0.80, vertical.tan() * 0.80, -1.0];
         add(eye_centroid, rotate(eyes[0].orientation, direction))
     };
     let dock_up = scale(dock.down, -1.0);
@@ -165,20 +165,16 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
         add(dock_edge(1.0), scale(dock_up, clearance * 3.0)),
         add(dock_edge(-1.0), scale(dock_up, clearance * 3.0)),
     ];
-    let candidates = if model == Model::Dot {
-        [
+    let candidates: &[Option<[f32; 3]>] = if model == Model::Dot {
+        &[
             Some(dock_center),
-            compact.then(|| hud_edge(right)),
-            compact.then(|| hud_edge(left)),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
+            compact.then(|| hud_edge(right, down)),
+            compact.then(|| hud_edge(left, down)),
+            compact.then(|| hud_edge(right, up)),
+            compact.then(|| hud_edge(left, up)),
         ]
     } else {
-        [
+        &[
             perched.map(|frame| toward(frame, 1.0)),
             perched.map(|frame| toward(frame, -1.0)),
             Some(peripheral[0]),
@@ -186,11 +182,15 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
             Some(peripheral[2]),
             Some(peripheral[3]),
             compact.then_some(dock_center),
-            compact.then(|| hud_edge(right)),
-            compact.then(|| hud_edge(left)),
+            scene.focus.map(|f| toward(f, 1.0)),
+            scene.focus.map(|f| toward(f, -1.0)),
+            compact.then(|| hud_edge(right, down)),
+            compact.then(|| hud_edge(left, down)),
+            compact.then(|| hud_edge(right, up)),
+            compact.then(|| hud_edge(left, up)),
         ]
     };
-    let position = candidates.into_iter().flatten().find(|&centre| {
+    let position = candidates.iter().copied().flatten().find(|&centre| {
         eyes.iter().all(|eye| {
             in_view(*eye, centre, clearance)
                 && !scene
