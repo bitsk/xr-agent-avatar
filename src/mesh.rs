@@ -19,7 +19,7 @@ pub fn opacity(model: Model) -> f32 {
 pub struct Ellipsoid {
     pub center: [f32; 3],
     pub axes: [f32; 3],
-    glaze: f32,
+    pub glaze: f32,
 }
 
 impl Ellipsoid {
@@ -63,45 +63,82 @@ pub const PORCELAIN_PARTS: [Ellipsoid; 6] = [
     },
 ];
 
+/// Smooth components use the same centres, axes and glazes in raster meshes
+/// and in the direct optical pass's analytic intersections.
+const BIRD_EYES: [Ellipsoid; 2] = [
+    Ellipsoid {
+        center: [-0.062, 0.28, 0.34],
+        axes: [0.029, 0.033, 0.026],
+        glaze: -1.,
+    },
+    Ellipsoid {
+        center: [0.062, 0.28, 0.34],
+        axes: [0.029, 0.033, 0.026],
+        glaze: -1.,
+    },
+];
+const DOT: Ellipsoid = Ellipsoid {
+    center: [0.; 3],
+    axes: [0.90, 0.24, 0.16],
+    glaze: 0.10,
+};
+const CAPSULE: Ellipsoid = Ellipsoid {
+    center: [0.; 3],
+    axes: [0.98, 0.35, 0.18],
+    glaze: 0.25,
+};
+
+pub fn ellipsoids(model: Model) -> &'static [Ellipsoid] {
+    match model {
+        Model::Porcelain => &PORCELAIN_PARTS,
+        Model::Bird => &BIRD_EYES,
+        Model::Dot => std::slice::from_ref(&DOT),
+        Model::Capsule => std::slice::from_ref(&CAPSULE),
+        _ => &[],
+    }
+}
+
 pub const HALO_SECTORS: usize = 64;
 pub const HALO_INNER_RADIUS: f32 = 0.94;
 pub const HALO_OUTER_RADIUS: f32 = 0.99;
 pub const HALO_PLANE_Z: f32 = -0.09;
 
-pub fn vertices(model: Model) -> Vec<[f32; 7]> {
+pub fn facets(model: Model) -> Vec<[f32; 7]> {
     let mut mesh = Vec::new();
     match model {
         Model::Crystal => crystal(&mut mesh),
         Model::Bird => bird(&mut mesh),
-        Model::Porcelain => {
-            for part in PORCELAIN_PARTS {
-                ellipsoid(&mut mesh, part.center, part.axes, part.glaze);
-            }
-        }
-        Model::Dot => ellipsoid(&mut mesh, [0.; 3], [0.90, 0.24, 0.16], 0.10),
-        Model::Capsule => ellipsoid(&mut mesh, [0.; 3], [0.98, 0.35, 0.18], 0.25),
-        Model::Halo => {
-            for sector in 0..HALO_SECTORS {
-                let ring = |boundary, radius| {
-                    let (sin, cos) = (boundary as f32 * TAU / HALO_SECTORS as f32).sin_cos();
-                    [sin * radius, cos * radius, HALO_PLANE_Z]
-                };
-                let start = sector as f32 / HALO_SECTORS as f32;
-                let end = (sector + 1) as f32 / HALO_SECTORS as f32;
-                let a = ring(sector, HALO_INNER_RADIUS);
-                let b = ring(sector + 1, HALO_INNER_RADIUS);
-                let c = ring(sector + 1, HALO_OUTER_RADIUS);
-                let d = ring(sector, HALO_OUTER_RADIUS);
-                for (p, progress) in [
-                    (a, start),
-                    (b, end),
-                    (c, end),
-                    (a, start),
-                    (c, end),
-                    (d, start),
-                ] {
-                    mesh.push([p[0], p[1], p[2], 0., 0., 1., progress]);
-                }
+        _ => {}
+    }
+    mesh
+}
+
+pub fn vertices(model: Model) -> Vec<[f32; 7]> {
+    let mut mesh = facets(model);
+    for part in ellipsoids(model) {
+        ellipsoid(&mut mesh, part.center, part.axes, part.glaze);
+    }
+    if model == Model::Halo {
+        for sector in 0..HALO_SECTORS {
+            let ring = |boundary, radius| {
+                let (sin, cos) = (boundary as f32 * TAU / HALO_SECTORS as f32).sin_cos();
+                [sin * radius, cos * radius, HALO_PLANE_Z]
+            };
+            let start = sector as f32 / HALO_SECTORS as f32;
+            let end = (sector + 1) as f32 / HALO_SECTORS as f32;
+            let a = ring(sector, HALO_INNER_RADIUS);
+            let b = ring(sector + 1, HALO_INNER_RADIUS);
+            let c = ring(sector + 1, HALO_OUTER_RADIUS);
+            let d = ring(sector, HALO_OUTER_RADIUS);
+            for (p, progress) in [
+                (a, start),
+                (b, end),
+                (c, end),
+                (a, start),
+                (c, end),
+                (d, start),
+            ] {
+                mesh.push([p[0], p[1], p[2], 0., 0., 1., progress]);
             }
         }
     }
@@ -198,12 +235,6 @@ fn bird(mesh: &mut Vec<[f32; 7]>) {
             &[[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]],
             [0.39 * side, 0.14, -0.17],
             0.56,
-        );
-        ellipsoid(
-            mesh,
-            [0.062 * side, 0.28, 0.34],
-            [0.029, 0.033, 0.026],
-            -1.0,
         );
     }
     polyhedron(
