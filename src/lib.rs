@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Companion placement at the presentation boundary. Agent messages select a
 //! state and a semantic target. Only the compositor supplies spatial geometry.
+pub use hyperspace_scene::backend::CompanionModel as Model;
+use hyperspace_scene::backend::CompanionScene;
 use hyperspace_scene::spatial::{Frame, add, dot, scale, sub};
 use serde::Deserialize;
 
@@ -14,6 +16,17 @@ pub enum Skin {
     OrigamiSkyBird,
     PorcelainSpirit,
     LightOnly,
+}
+
+impl Skin {
+    pub fn model(self) -> Model {
+        match self {
+            Self::OpticalCrystalCore => Model::Crystal,
+            Self::OrigamiSkyBird => Model::Bird,
+            Self::PorcelainSpirit => Model::Porcelain,
+            Self::LightOnly => Model::Dot,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -36,6 +49,15 @@ pub enum Presence {
     },
 }
 
+impl Presence {
+    pub fn progress(&self) -> Option<f32> {
+        match self {
+            Self::Working { progress_percent } => Some(f32::from(progress_percent.0) / 100.0),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "u8")]
 pub struct Progress(u8);
@@ -49,27 +71,6 @@ impl TryFrom<u8> for Progress {
         }
         Ok(Self(percent))
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Model {
-    Crystal,
-    Bird,
-    Porcelain,
-    Dot,
-    Capsule,
-    Halo,
-}
-
-impl Model {
-    pub const ALL: [Self; 6] = [
-        Self::Crystal,
-        Self::Bird,
-        Self::Porcelain,
-        Self::Dot,
-        Self::Capsule,
-        Self::Halo,
-    ];
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,34 +97,24 @@ const WINDOW_GAP_RAD: f32 = 3.0 * std::f32::consts::PI / 180.0;
 const BODY_RADIUS: f32 = 0.070;
 const RETRACT_FOV: f32 = 50.0;
 
-pub fn present(
-    skin: Skin,
-    presence: &Presence,
-    eyes: [Eye; 2],
-    dock: Frame,
-    focus: Option<Frame>,
-    target: Option<Frame>,
-    fullscreen_media: bool,
-) -> Option<Presentation> {
+pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation> {
     let fov_deg = eyes
         .iter()
         .map(|eye| (eye.fov[1] - eye.fov[0]).to_degrees())
         .fold(f32::INFINITY, f32::min);
-    let compact = fullscreen_media || fov_deg < RETRACT_FOV;
-    let model = match (skin, presence, compact) {
-        (Skin::LightOnly, _, _) | (_, Presence::Docked, true) => Model::Dot,
-        (_, _, true) => Model::Capsule,
-        (Skin::OpticalCrystalCore, _, _) => Model::Crystal,
-        (Skin::OrigamiSkyBird, _, _) => Model::Bird,
-        (Skin::PorcelainSpirit, _, _) => Model::Porcelain,
-    };
-    let deictic = matches!(presence, Presence::Deictic { .. }) && target.is_some();
-    let halo_progress = match presence {
-        Presence::Working { progress_percent } if !compact && skin != Skin::LightOnly => {
-            Some(f32::from(progress_percent.0) / 100.0)
+    let compact = scene.fullscreen || fov_deg < RETRACT_FOV;
+    let deictic = scene.target.is_some();
+    let model = if compact && scene.model != Model::Dot {
+        if deictic || scene.progress.is_some() {
+            Model::Capsule
+        } else {
+            Model::Dot
         }
-        _ => None,
+    } else {
+        scene.model
     };
+    let halo_progress = scene.progress.filter(|_| !compact && model != Model::Dot);
+    let dock = scene.dock;
     let body_radius = match model {
         Model::Dot => 0.014,
         Model::Capsule => 0.030,
@@ -157,9 +148,10 @@ pub fn present(
             ),
         )
     };
-    let perched = (deictic && !compact && skin != Skin::LightOnly)
-        .then_some(target)
-        .flatten();
+    let perched = scene
+        .target
+        .filter(|_| !compact && model != Model::Dot)
+        .map(|(frame, _)| frame);
     let eye_centroid = scale(add(eyes[0].position, eyes[1].position), 0.5);
     let [left, right, _, down] = eyes[0].fov;
     let hud_edge = |yaw: f32| {
@@ -201,7 +193,9 @@ pub fn present(
     let position = candidates.into_iter().flatten().find(|&centre| {
         eyes.iter().all(|eye| {
             in_view(*eye, centre, clearance)
-                && !focus.is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
+                && !scene
+                    .focus
+                    .is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
                 && !perched.is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
         })
     })?;
@@ -292,13 +286,15 @@ mod tests {
         };
         let view = |fov, cinema| {
             present(
-                Skin::PorcelainSpirit,
-                &active,
+                CompanionScene {
+                    model: Model::Porcelain,
+                    dock,
+                    focus: None,
+                    target: None,
+                    progress: active.progress(),
+                    fullscreen: cinema,
+                },
                 eyes(fov),
-                dock,
-                None,
-                None,
-                cinema,
             )
             .unwrap()
         };
@@ -314,19 +310,17 @@ mod tests {
         let dock = Frame::new([0.0, 1.08, -1.72], [0.85, 0.13], [850., 130.], [0.; 3]);
         let mut focus = Frame::new([0.0, 1.45, -1.43], [1.12, 0.72], [1120., 720.], [0.; 3]);
         focus.curve = 2.0;
-        let target = Presence::Deictic {
-            surface_id: "8".into(),
-            window_server_generation: "2".into(),
-        };
         let views = eyes(90.);
         let candidate = present(
-            Skin::OrigamiSkyBird,
-            &target,
+            CompanionScene {
+                model: Model::Bird,
+                dock,
+                focus: Some(focus),
+                target: Some((focus, "2:8")),
+                progress: None,
+                fullscreen: false,
+            },
             views,
-            dock,
-            Some(focus),
-            Some(focus),
-            false,
         )
         .unwrap();
         assert!(candidate.deictic);

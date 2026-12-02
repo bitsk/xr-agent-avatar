@@ -5,6 +5,15 @@ use crate::Model;
 use hyperspace_scene::spatial::{add, cross, dot, scale, sub};
 use std::f32::consts::TAU;
 
+pub fn opacity(model: Model) -> f32 {
+    match model {
+        Model::Crystal => 0.86,
+        Model::Dot => 0.62,
+        Model::Capsule => 0.72,
+        _ => 1.0,
+    }
+}
+
 pub fn vertices(model: Model) -> Vec<[f32; 7]> {
     let mut mesh = Vec::new();
     match model {
