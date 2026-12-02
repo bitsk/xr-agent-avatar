@@ -1,3 +1,9 @@
+xr-agent-avatar (1.0.0~lumen2) unstable; urgency=medium
+
+  * Expose conservative bounds for the original porcelain and halo meshes.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Wed, 02 Dec 2026 14:34:21 +0800
+
 xr-agent-avatar (1.0.0~lumen1) unstable; urgency=medium
 
   * Package the Lumen component for distribution builds.

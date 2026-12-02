@@ -14,43 +14,84 @@ pub fn opacity(model: Model) -> f32 {
     }
 }
 
+/// Analytic bounds and material of one original porcelain mesh component.
+#[derive(Clone, Copy)]
+pub struct Ellipsoid {
+    pub center: [f32; 3],
+    pub axes: [f32; 3],
+    glaze: f32,
+}
+
+impl Ellipsoid {
+    pub fn vertices(self) -> Vec<[f32; 7]> {
+        let mut vertices = Vec::new();
+        ellipsoid(&mut vertices, self.center, self.axes, self.glaze);
+        vertices
+    }
+}
+
+pub const PORCELAIN_PARTS: [Ellipsoid; 6] = [
+    Ellipsoid {
+        center: [0., -0.19, 0.],
+        axes: [0.34, 0.38, 0.27],
+        glaze: 0.65,
+    },
+    Ellipsoid {
+        center: [0., 0.22, 0.035],
+        axes: [0.41, 0.36, 0.31],
+        glaze: 0.72,
+    },
+    Ellipsoid {
+        center: [-0.23, 0.52, -0.02],
+        axes: [0.125, 0.20, 0.11],
+        glaze: 0.74,
+    },
+    Ellipsoid {
+        center: [-0.17, 0.25, 0.306],
+        axes: [0.045, 0.052, 0.025],
+        glaze: -1.0,
+    },
+    Ellipsoid {
+        center: [0.23, 0.52, -0.02],
+        axes: [0.125, 0.20, 0.11],
+        glaze: 0.74,
+    },
+    Ellipsoid {
+        center: [0.17, 0.25, 0.306],
+        axes: [0.045, 0.052, 0.025],
+        glaze: -1.0,
+    },
+];
+
+pub const HALO_SECTORS: usize = 64;
+pub const HALO_INNER_RADIUS: f32 = 0.94;
+pub const HALO_OUTER_RADIUS: f32 = 0.99;
+pub const HALO_PLANE_Z: f32 = -0.09;
+
 pub fn vertices(model: Model) -> Vec<[f32; 7]> {
     let mut mesh = Vec::new();
     match model {
         Model::Crystal => crystal(&mut mesh),
         Model::Bird => bird(&mut mesh),
         Model::Porcelain => {
-            ellipsoid(&mut mesh, [0., -0.19, 0.], [0.34, 0.38, 0.27], 0.65);
-            ellipsoid(&mut mesh, [0., 0.22, 0.035], [0.41, 0.36, 0.31], 0.72);
-            for side in [-1.0, 1.0] {
-                ellipsoid(
-                    &mut mesh,
-                    [0.23 * side, 0.52, -0.02],
-                    [0.125, 0.20, 0.11],
-                    0.74,
-                );
-                ellipsoid(
-                    &mut mesh,
-                    [0.17 * side, 0.25, 0.306],
-                    [0.045, 0.052, 0.025],
-                    -1.0,
-                );
+            for part in PORCELAIN_PARTS {
+                ellipsoid(&mut mesh, part.center, part.axes, part.glaze);
             }
         }
         Model::Dot => ellipsoid(&mut mesh, [0.; 3], [0.90, 0.24, 0.16], 0.10),
         Model::Capsule => ellipsoid(&mut mesh, [0.; 3], [0.98, 0.35, 0.18], 0.25),
         Model::Halo => {
-            for sector in 0..64 {
+            for sector in 0..HALO_SECTORS {
                 let ring = |boundary, radius| {
-                    let (sin, cos) = (boundary as f32 * TAU / 64.).sin_cos();
-                    [sin * radius, cos * radius, -0.09]
+                    let (sin, cos) = (boundary as f32 * TAU / HALO_SECTORS as f32).sin_cos();
+                    [sin * radius, cos * radius, HALO_PLANE_Z]
                 };
-                let start = sector as f32 / 64.0;
-                let end = (sector + 1) as f32 / 64.0;
-                let a = ring(sector, 0.94);
-                let b = ring(sector + 1, 0.94);
-                let c = ring(sector + 1, 0.99);
-                let d = ring(sector, 0.99);
+                let start = sector as f32 / HALO_SECTORS as f32;
+                let end = (sector + 1) as f32 / HALO_SECTORS as f32;
+                let a = ring(sector, HALO_INNER_RADIUS);
+                let b = ring(sector + 1, HALO_INNER_RADIUS);
+                let c = ring(sector + 1, HALO_OUTER_RADIUS);
+                let d = ring(sector, HALO_OUTER_RADIUS);
                 for (p, progress) in [
                     (a, start),
                     (b, end),
@@ -222,6 +263,36 @@ fn ellipsoid(mesh: &mut Vec<[f32; 7]>, center: [f32; 3], axes: [f32; 3], glaze: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_bounds_enclose_the_original_porcelain_and_halo_faces() {
+        for part in PORCELAIN_PARTS {
+            for vertex in part.vertices() {
+                let p = std::array::from_fn(|i| (vertex[i] - part.center[i]) / part.axes[i]);
+                assert!(dot(p, p) <= 1.0 + 1e-6);
+            }
+        }
+        let halo = vertices(Model::Halo);
+        assert_eq!(halo.len(), 6 * HALO_SECTORS);
+        for (i, pair) in halo.chunks_exact(6).enumerate() {
+            assert_eq!(pair[0], pair[3]);
+            assert_eq!(pair[2], pair[4]);
+            for (j, point) in pair.iter().enumerate() {
+                assert_eq!(point[2], HALO_PLANE_Z);
+                let start = j == 0 || j == 3 || j == 5;
+                let radius = if j == 0 || j == 1 || j == 3 {
+                    HALO_INNER_RADIUS
+                } else {
+                    HALO_OUTER_RADIUS
+                };
+                assert_eq!(
+                    point[6],
+                    (i + usize::from(!start)) as f32 / HALO_SECTORS as f32
+                );
+                assert!((point[0].hypot(point[1]) - radius).abs() < 1e-6);
+            }
+        }
+    }
 
     #[test]
     fn all_builtin_vertices_fit_the_collision_volume() {
