@@ -94,10 +94,14 @@ pub struct Presentation {
 
 const SAFE_DISTANCE: f32 = 0.60;
 const WINDOW_GAP_RAD: f32 = 3.0 * std::f32::consts::PI / 180.0;
-const BODY_RADIUS: f32 = 0.070;
+const BODY_RADIUS: f32 = 0.105;
 const RETRACT_FOV: f32 = 50.0;
 
 pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation> {
+    present_avoiding(scene, eyes, std::iter::empty())
+}
+
+pub fn present_avoiding(scene: CompanionScene<'_>, eyes: [Eye; 2], obstacles: impl Iterator<Item=Frame> + Clone) -> Option<Presentation> {
     let fov_deg = eyes
         .iter()
         .map(|eye| (eye.fov[1] - eye.fov[0]).to_degrees())
@@ -131,7 +135,7 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
             edge,
             add(
                 scale(dock.right, side * clearance * 2.2),
-                scale(dock.down, -clearance),
+                scale(dock.down, -clearance * 3.4),
             ),
         )
     };
@@ -155,7 +159,7 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
     let eye_centroid = scale(add(eyes[0].position, eyes[1].position), 0.5);
     let [left, right, up, down] = eyes[0].fov;
     let hud_edge = |yaw: f32, vertical: f32| {
-        let direction = [yaw.tan() * 0.80, vertical.tan() * 0.80, -1.0];
+        let direction = [yaw.tan() * 0.60, vertical.tan() * 0.36, -1.0];
         // Ordinary peripheral bodies stay at the dock's binocular distance.
         // Keep the compact indicator's established angular size.
         let direction = if compact {
@@ -192,7 +196,7 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
     // The world-space dock can leave both lenses when the user looks away
     // or tilts the headset. Prefer its physical anchor, then try peripheral
     // binocular positions. Every candidate obeys the same text exclusion.
-    let peripheral_view = [(right, down), (left, down), (right, up), (left, up)];
+    let peripheral_view = [(right, up), (left, up), (right, 0.), (left, 0.), (right, down), (left, down)];
     let position = anchored
         .iter()
         .copied()
@@ -201,6 +205,7 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
         .find(|&centre| {
             eyes.iter().all(|eye| {
                 in_view(*eye, centre, clearance)
+                    && !obstacles.clone().any(|f| overlaps(*eye, f, centre, clearance))
                     && !scene
                         .focus
                         .is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
