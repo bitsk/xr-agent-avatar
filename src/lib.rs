@@ -165,14 +165,8 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
         add(dock_edge(1.0), scale(dock_up, clearance * 3.0)),
         add(dock_edge(-1.0), scale(dock_up, clearance * 3.0)),
     ];
-    let candidates: &[Option<[f32; 3]>] = if model == Model::Dot {
-        &[
-            Some(dock_center),
-            compact.then(|| hud_edge(right, down)),
-            compact.then(|| hud_edge(left, down)),
-            compact.then(|| hud_edge(right, up)),
-            compact.then(|| hud_edge(left, up)),
-        ]
+    let anchored: &[Option<[f32; 3]>] = if model == Model::Dot {
+        &[Some(dock_center)]
     } else {
         &[
             perched.map(|frame| toward(frame, 1.0)),
@@ -184,21 +178,26 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
             compact.then_some(dock_center),
             scene.focus.map(|f| toward(f, 1.0)),
             scene.focus.map(|f| toward(f, -1.0)),
-            compact.then(|| hud_edge(right, down)),
-            compact.then(|| hud_edge(left, down)),
-            compact.then(|| hud_edge(right, up)),
-            compact.then(|| hud_edge(left, up)),
         ]
     };
-    let position = candidates.iter().copied().flatten().find(|&centre| {
-        eyes.iter().all(|eye| {
-            in_view(*eye, centre, clearance)
-                && !scene
-                    .focus
-                    .is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
-                && !perched.is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
-        })
-    })?;
+    // The world-space dock can leave both lenses when the user looks away
+    // or tilts the headset. Prefer its physical anchor, then try peripheral
+    // binocular positions. Every candidate obeys the same text exclusion.
+    let peripheral_view = [(right, down), (left, down), (right, up), (left, up)];
+    let position = anchored
+        .iter()
+        .copied()
+        .flatten()
+        .chain(peripheral_view.into_iter().map(|(x, y)| hud_edge(x, y)))
+        .find(|&centre| {
+            eyes.iter().all(|eye| {
+                in_view(*eye, centre, clearance)
+                    && !scene
+                        .focus
+                        .is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
+                    && !perched.is_some_and(|frame| overlaps(*eye, frame, centre, clearance))
+            })
+        })?;
     let to_eye = sub(eye_centroid, position);
     Some(Presentation {
         model,
@@ -303,6 +302,32 @@ mod tests {
         assert_eq!(view(49.9, false).model, Model::Capsule);
         assert_eq!(view(90., true).model, Model::Capsule);
         assert_eq!(view(90., true).halo_progress, None);
+    }
+
+    #[test]
+    fn an_offscreen_dock_preserves_each_skin_in_both_views() {
+        let dock = Frame::new([0., 1.2, 2.], [0.8, 0.12], [800., 120.], [0.; 3]);
+        let views = eyes(90.);
+        let focus = Frame::new([0., 1.5, -1.7], [0.8, 0.55], [800., 550.], [0.; 3]);
+        for model in [Model::Dot, Model::Bird, Model::Crystal, Model::Porcelain] {
+            let p = present(
+                CompanionScene {
+                    model,
+                    dock,
+                    focus: Some(focus),
+                    target: None,
+                    progress: Some(0.5),
+                    fullscreen: false,
+                },
+                views,
+            )
+            .unwrap();
+            assert_eq!(p.model, model);
+            for eye in views {
+                assert!(in_view(eye, p.position, p.radius_m));
+                assert!(!overlaps(eye, focus, p.position, p.radius_m));
+            }
+        }
     }
 
     #[test]
