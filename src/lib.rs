@@ -156,6 +156,15 @@ pub fn present(scene: CompanionScene<'_>, eyes: [Eye; 2]) -> Option<Presentation
     let [left, right, up, down] = eyes[0].fov;
     let hud_edge = |yaw: f32, vertical: f32| {
         let direction = [yaw.tan() * 0.80, vertical.tan() * 0.80, -1.0];
+        // Ordinary peripheral bodies stay at the dock's binocular distance.
+        // Keep the compact indicator's established angular size.
+        let direction = if compact {
+            direction
+        } else {
+            let distance =
+                norm(sub(dock.position, eye_centroid)).clamp(SAFE_DISTANCE + clearance, 2.2);
+            scale(direction, distance / norm(direction))
+        };
         add(eye_centroid, rotate(eyes[0].orientation, direction))
     };
     let dock_up = scale(dock.down, -1.0);
@@ -323,6 +332,24 @@ mod tests {
             )
             .unwrap();
             assert_eq!(p.model, model);
+            let eye_centre = scale(add(views[0].position, views[1].position), 0.5);
+            let docked = present(
+                CompanionScene {
+                    model,
+                    dock,
+                    focus: None,
+                    target: None,
+                    progress: None,
+                    fullscreen: false,
+                },
+                views,
+            )
+            .unwrap();
+            assert!(
+                (norm(sub(docked.position, eye_centre)) - norm(sub(dock.position, eye_centre)))
+                    .abs()
+                    < 1e-4
+            );
             for eye in views {
                 assert!(in_view(eye, p.position, p.radius_m));
                 assert!(!overlaps(eye, focus, p.position, p.radius_m));
