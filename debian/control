@@ -1,0 +1,14 @@
+Source: xr-agent-avatar
+Section: rust
+Priority: optional
+Maintainer: openKylin XR SIG <xr@lists.openkylin.top>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: librust-xr-agent-avatar-dev
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}, librust-hyperspace-scene-dev
+Description: Rust source for Lumen spatial companion geometry and behaviour
+ Installs the Cargo manifest and sources for offline Lumen SDK builds.
